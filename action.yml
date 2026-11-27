@@ -62,8 +62,13 @@ runs:
 
     - name: Fetch the merge ref
       shell: bash
+      env:
+        # Ref names may legally contain $, backticks, parentheses — inputs
+        # reach this shell only via env expansion, never by interpolation
+        # into the script body.
+        PR_NUMBER: ${{ inputs.pr-number }}
       run: |
-        git fetch origin "refs/pull/${{ inputs.pr-number }}/merge"
+        git fetch origin "refs/pull/$PR_NUMBER/merge"
         echo "ANALYSIS_SHA=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
 
     # pnpm/action-setup reads the version from package.json's packageManager
@@ -80,8 +85,10 @@ runs:
 
     - name: Install dependencies
       shell: bash
+      env:
+        PM: ${{ inputs.package-manager }}
       run: |
-        if [ "${{ inputs.package-manager }}" = pnpm ]; then
+        if [ "$PM" = pnpm ]; then
           pnpm install --frozen-lockfile
         else
           npm ci --no-audit --no-fund
@@ -92,11 +99,12 @@ runs:
       env:
         PM: ${{ inputs.package-manager }}
         TAG_PREFIX: ${{ inputs.tag-prefix }}
+        HEAD_BRANCH: ${{ inputs.head-branch }}
       run: |
         # stdout is exactly two eval-able lines (PREVIEW_TYPE,
         # PREVIEW_VERSION); everything human-readable goes to stderr.
         OUT=$(("${{ github.action_path }}/scripts/release-preview.sh" \
-          "${{ inputs.head-branch }}" "$ANALYSIS_SHA"))
+          "$HEAD_BRANCH" "$ANALYSIS_SHA"))
         eval "$OUT"
         echo "PREVIEW_TYPE=$PREVIEW_TYPE" >> "$GITHUB_ENV"
         echo "PREVIEW_VERSION=$PREVIEW_VERSION" >> "$GITHUB_ENV"
@@ -106,10 +114,12 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token || github.token }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        EXPECTED_SHA: ${{ inputs.expected-head-sha }}
       run: |
         rc=0
         "${{ github.action_path }}/scripts/sync-release-label.sh" \
-          "${{ inputs.pr-number }}" "${{ inputs.expected-head-sha }}" || rc=$?
+          "$PR_NUMBER" "$EXPECTED_SHA" || rc=$?
         [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]
 
     - name: Record the verdict

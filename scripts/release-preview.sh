@@ -60,10 +60,10 @@ if [ -n "$VERSION" ]; then
   TYPE=patch
   if [ -n "$LAST" ] && [ "${VERSION%.*}" != "${LAST%.*}" ]; then TYPE=minor; fi
   if [ -n "$LAST" ] && [ "${VERSION%%.*}" != "${LAST%%.*}" ]; then TYPE=major; fi
-  echo "Would release $TAG_PREFIX$VERSION ($TYPE), following the last release ${TAG_PREFIX}$LAST." >&2
+  echo "Would release $TAG_PREFIX$VERSION ($TYPE), following the last release${LAST:+ $TAG_PREFIX}$LAST." >&2
 else
   TYPE=none
-  echo "No release would be created: no feat/fix/perf commits since the last release ${TAG_PREFIX}$LAST." >&2
+  echo "No release would be created: no feat/fix/perf commits since the last release${LAST:+ $TAG_PREFIX}$LAST." >&2
 fi
 
 echo "PREVIEW_TYPE=$TYPE"
