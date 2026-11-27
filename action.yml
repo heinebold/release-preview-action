@@ -103,8 +103,8 @@ runs:
       run: |
         # stdout is exactly two eval-able lines (PREVIEW_TYPE,
         # PREVIEW_VERSION); everything human-readable goes to stderr.
-        OUT=$(("${{ github.action_path }}/scripts/release-preview.sh" \
-          "$HEAD_BRANCH" "$ANALYSIS_SHA"))
+        OUT=$("${{ github.action_path }}/scripts/release-preview.sh" \
+          "$HEAD_BRANCH" "$ANALYSIS_SHA")
         eval "$OUT"
         echo "PREVIEW_TYPE=$PREVIEW_TYPE" >> "$GITHUB_ENV"
         echo "PREVIEW_VERSION=$PREVIEW_VERSION" >> "$GITHUB_ENV"
