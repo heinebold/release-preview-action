@@ -1,0 +1,127 @@
+name: Release Preview
+description: >-
+  Dry-run semantic-release on a pull request's merge ref and apply the
+  verdict as one exclusive `release:` label (major/minor/patch/none),
+  with the exact next version in the step summary.
+branding:
+  icon: git-merge
+  color: purple
+
+inputs:
+  pr-number:
+    description: The PR to analyze and label.
+    required: true
+  head-branch:
+    description: >-
+      The PR's head branch. Becomes the analyzer's stand-in branch — the
+      repo's semantic-release `branches` config is irrelevant to a dry-run
+      against a merge ref, so the CLI overrides it.
+    required: true
+  expected-head-sha:
+    description: >-
+      The PR head SHA the caller saw. The label write is skipped (exit 3,
+      green) when the head moved meanwhile — the newer analysis owns the
+      verdict.
+    required: true
+  package-manager:
+    description: >-
+      npm or pnpm — must match the repo's lockfile. The repo's own pinned
+      semantic-release + @semantic-release/commit-analyzer run; the action
+      never installs its own toolchain.
+    default: npm
+  node-version:
+    description: Node version for actions/setup-node.
+    default: '26'
+  tag-prefix:
+    description: >-
+      The release tag prefix (tagFormat) of the repo's semantic-release
+      config, used to find the last release for the verdict type.
+    default: v
+  token:
+    description: >-
+      Token for the gh label writes. Defaults to the workflow's
+      GITHUB_TOKEN; needs pull-requests: write (issues: write creates the
+      four labels the first time).
+
+outputs:
+  preview-type:
+    description: major | minor | patch | none
+    value: ${{ steps.verdict.outputs.preview-type }}
+  preview-version:
+    description: The X.Y.Z the merge would cut (empty for none).
+    value: ${{ steps.verdict.outputs.preview-version }}
+
+runs:
+  using: composite
+  steps:
+    # Full history + tags: the analyzer walks back to the last release tag.
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+
+    - name: Fetch the merge ref
+      shell: bash
+      run: |
+        git fetch origin "refs/pull/${{ inputs.pr-number }}/merge"
+        echo "ANALYSIS_SHA=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
+
+    # pnpm/action-setup reads the version from package.json's packageManager
+    # field — a pnpm caller without that pinning fails here with a clear error.
+    - name: Install pnpm
+      if: ${{ inputs.package-manager == 'pnpm' }}
+      uses: pnpm/action-setup@v6
+
+    - name: Setup Node
+      uses: actions/setup-node@v7
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ inputs.package-manager == 'pnpm' && 'pnpm' || 'npm' }}
+
+    - name: Install dependencies
+      shell: bash
+      run: |
+        if [ "${{ inputs.package-manager }}" = pnpm ]; then
+          pnpm install --frozen-lockfile
+        else
+          npm ci --no-audit --no-fund
+        fi
+
+    - name: Dry-run the release analysis
+      shell: bash
+      env:
+        PM: ${{ inputs.package-manager }}
+        TAG_PREFIX: ${{ inputs.tag-prefix }}
+      run: |
+        # stdout is exactly two eval-able lines (PREVIEW_TYPE,
+        # PREVIEW_VERSION); everything human-readable goes to stderr.
+        OUT=$(("${{ github.action_path }}/scripts/release-preview.sh" \
+          "${{ inputs.head-branch }}" "$ANALYSIS_SHA"))
+        eval "$OUT"
+        echo "PREVIEW_TYPE=$PREVIEW_TYPE" >> "$GITHUB_ENV"
+        echo "PREVIEW_VERSION=$PREVIEW_VERSION" >> "$GITHUB_ENV"
+
+    # exit 3 = raced head: the newer analysis owns the verdict, skip is green
+    - name: Sync the verdict label
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token || github.token }}
+      run: |
+        rc=0
+        "${{ github.action_path }}/scripts/sync-release-label.sh" \
+          "${{ inputs.pr-number }}" "${{ inputs.expected-head-sha }}" || rc=$?
+        [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]
+
+    - name: Record the verdict
+      id: verdict
+      shell: bash
+      run: |
+        echo "preview-type=$PREVIEW_TYPE" >> "$GITHUB_OUTPUT"
+        echo "preview-version=$PREVIEW_VERSION" >> "$GITHUB_OUTPUT"
+        if [ "$PREVIEW_TYPE" = none ]; then
+          echo "No release would be created if merged: no feat/fix/perf commits since the last release." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "Would release **${TAG_PREFIX}$PREVIEW_VERSION** ($PREVIEW_TYPE) if merged." >> "$GITHUB_STEP_SUMMARY"
+        fi
+      env:
+        TAG_PREFIX: ${{ inputs.tag-prefix }}
